@@ -9,8 +9,7 @@ on:
         options: [patch, minor, major]
         default: patch
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release
@@ -20,13 +19,15 @@ jobs:
   release:
     name: "Publish"
     runs-on: ubuntu-slim
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: ./tests/run.sh
       - run: ./build/package.sh ./ ./dist
-      - uses: SierraSoftworks/gh-releases@a1d47201b036e0d4843d05ce56bde67dc262b95f # v1.1.0
+      - uses: SierraSoftworks/gh-releases@a1d47201b036e0d4843d05ce56bde67dc262b95f
         id: release
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
