@@ -88,6 +88,9 @@ apt_second=$(head -n 2 "${WORKDIR}/apt.args" | tail -n 1)
 sed_args=$(cat "${WORKDIR}/sed.args")
 
 assert_contains "$apt_first" "update" "The apt command should be called to update the package list"
+assert_contains "$apt_first" "Dir::Etc::sourcelist=sources.list.d/tailscale.list" "apt update should only read the Tailscale source list"
+assert_contains "$apt_first" "Dir::Etc::sourceparts=-" "apt update should not read the other sources.list.d entries"
+assert_contains "$apt_first" "APT::Get::List-Cleanup=0" "apt update should keep the other repositories' package lists"
 assert_contains "$apt_second" "install -y tailscale" "The apt command should be called with the command to install tailscale file"
 assert_contains "$sed_args" "--state /data/tailscale" "The defaults should be updated with state directory"
 assert_contains "$(cat "${TAILSCALED_DEFAULTS_FILE}")" "TS_TUN_DISABLE_TCP_GRO=1" "TS_ variables should be copied to the tailscaled defaults"

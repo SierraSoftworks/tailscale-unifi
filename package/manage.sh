@@ -259,9 +259,17 @@ tailscale_install() {
   # update; see wait_for_unifi_restore.
   wait_for_unifi_restore || return 1
 
-  echo "Updating package lists..."
-  apt update || {
-      echo "Failed to update package lists"
+  # Refresh only the Tailscale repository.  A full `apt update` fails when any
+  # other configured repository is broken (such as a missing signing key on
+  # UniFi's own apt.artifacts.ui.com), which would block installing Tailscale
+  # even though its own repository is fine.  The other package lists are left
+  # as they are (List-Cleanup=0), so dependencies still resolve from them.
+  echo "Updating Tailscale package list..."
+  apt update \
+      -o Dir::Etc::sourcelist=sources.list.d/tailscale.list \
+      -o Dir::Etc::sourceparts=- \
+      -o APT::Get::List-Cleanup=0 || {
+      echo "Failed to update the Tailscale package list"
       return 1
   }
 
