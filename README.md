@@ -146,6 +146,41 @@ This persists across reboots and package upgrades and only affects Tailscale tra
 
 **Fix:** None available on this hardware. If you need site-to-site routing or want local machines to reach the tailnet, run that subnet router on a Cloud Gateway or another device with TUN support.
 
+### Site Magic traffic bypasses the UniFi firewall
+
+**Affects:** Gateways running Tailscale in TUN mode alongside Site Magic (reported on UniFi Dream Machine SE, UniFi OS 6.1.11, Tailscale 1.106.5).
+
+**Symptoms:** Firewall policies between sites have no effect on traffic crossing Site Magic. Tailscale itself works normally.
+
+**Cause:** UniFi OS marks Site Magic traffic with `0x20040000/0x3ffe0000`. Under Tailscale's mask (`0xff0000`) that reads as `0x40000`, the mark Tailscale gives to traffic forwarded from `tailscale0`. Tailscale's `ts-forward` chain runs ahead of UniFi's firewall chains and accepts any packet carrying that mark, so Site Magic traffic is accepted before UniFi's policies see it. This is an upstream issue between Tailscale and UniFi OS, tracked in [tailscale/tailscale#23168](https://github.com/tailscale/tailscale/issues/23168).
+
+**Confirm the cause:** Zero the counters, send traffic between hosts at the two sites (not from the gateway itself, which does not use the forward path), then read them again:
+
+```sh
+iptables -Z ts-forward
+iptables -L ts-forward -v -n --line-numbers
+```
+
+If rule 2 (`ACCEPT ... mark match 0x40000/0xff0000`) counts packets while rule 1 (`MARK` on `tailscale0`) stays at 0, this entry applies to you.
+
+**Fix:** Stop Tailscale from hooking its chains in for all traffic, and hook them in yourself for `tailscale0` only. Run this from the local network, not over Tailscale, because forwarding to and from the tailnet stops until the jumps are back:
+
+```sh
+# 1. Add --netfilter-mode=nodivert to your usual flags. --reset drops any flag you leave out.
+tailscale up --reset --netfilter-mode=nodivert <your other flags>
+
+# 2. Hook Tailscale's chains in, ahead of UniFi's chains
+iptables -I FORWARD 1 -o tailscale0 -j ts-forward
+iptables -I FORWARD 1 -i tailscale0 -j ts-forward
+iptables -I INPUT 1 -j ts-input
+iptables -t nat -I POSTROUTING 1 -j ts-postrouting
+```
+
+Rule 2 should now stay at 0 for traffic between sites, and `UBIOS_FORWARD_JUMP` in `iptables -L FORWARD -v -n` counts it instead.
+
+> [!WARNING]
+> The rules in step 2 are lost on reboot, and UniFi can remove them when it reprovisions its firewall. Without them, traffic to and from the tailnet is no longer handled by Tailscale's chains, which can cut off remote access. Re-apply them on a schedule, for example from a systemd timer, before relying on remote access.
+
 ### Reporting device-specific issues
 
 When [opening an issue](https://github.com/SierraSoftworks/tailscale-unifi/issues), include the output of the following commands so the problem can be tied to a specific model, firmware and kernel:
