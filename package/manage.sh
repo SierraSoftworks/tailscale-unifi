@@ -10,6 +10,10 @@ UNIFI_CONFIG_DIR="${UNIFI_CONFIG_DIR:-/data/unifi-core/config}"
 README_URL="https://github.com/SierraSoftworks/tailscale-unifi"
 UNIFI_RESTORE_UNIT="${UNIFI_RESTORE_UNIT:-ubnt-dpkg-restore.service}"
 UNIFI_RESTORE_TIMEOUT="${UNIFI_RESTORE_TIMEOUT:-1800}"
+TAILSCALE_KEYRING_FILE="${TAILSCALE_KEYRING_FILE:-/usr/share/keyrings/tailscale-archive-keyring.gpg}"
+# install.sh extracts the package next to on_boot.d, so the boot hook lives in
+# the directory above the package.
+ON_BOOT_DIR="${ON_BOOT_DIR:-"$(dirname -- "$PACKAGE_ROOT")/on_boot.d"}"
 
 # Best-effort identification of the UniFi hardware we are running on, used to
 # surface device-specific guidance from the README.  Returns the full model name
@@ -251,7 +255,7 @@ tailscale_install() {
       curl -fsSL --ipv4 "https://pkgs.tailscale.com/${TAILSCALE_CHANNEL}/${ID}/${VERSION_CODENAME}.gpg" | apt-key add -
       curl -fsSL --ipv4 "https://pkgs.tailscale.com/${TAILSCALE_CHANNEL}/${ID}/${VERSION_CODENAME}.list" | tee /etc/apt/sources.list.d/tailscale.list
   else
-      curl -fsSL --ipv4 "https://pkgs.tailscale.com/${TAILSCALE_CHANNEL}/${ID}/${VERSION_CODENAME}.noarmor.gpg" | tee /usr/share/keyrings/tailscale-archive-keyring.gpg > /dev/null
+      curl -fsSL --ipv4 "https://pkgs.tailscale.com/${TAILSCALE_CHANNEL}/${ID}/${VERSION_CODENAME}.noarmor.gpg" | tee "$TAILSCALE_KEYRING_FILE" > /dev/null
       curl -fsSL --ipv4 "https://pkgs.tailscale.com/${TAILSCALE_CHANNEL}/${ID}/${VERSION_CODENAME}.tailscale-keyring.list" | tee /etc/apt/sources.list.d/tailscale.list > /dev/null
   fi
 
@@ -333,8 +337,22 @@ tailscale_install() {
 
 tailscale_uninstall() {
   echo "Removing Tailscale"
-  apt remove -y tailscale
+  # Purge rather than remove, so the package's /etc/default/tailscaled goes too.
+  apt purge -y tailscale
+
+  # Newer Tailscale repositories pull in tailscale-archive-keyring as a
+  # dependency.  Remove it only when apt installed it automatically, so a
+  # keyring the user installed on purpose is left alone.
+  if apt-mark showauto tailscale-archive-keyring 2>/dev/null | grep -qx tailscale-archive-keyring; then
+    apt purge -y tailscale-archive-keyring || true
+  fi
+
   rm -f /etc/apt/sources.list.d/tailscale.list || true
+  rm -f "$TAILSCALE_KEYRING_FILE" || true
+
+  # The boot hook runs `manage.sh on-boot`, which reinstalls Tailscale when it
+  # is missing, so leaving it behind undoes the uninstall at the next boot.
+  rm -f "${ON_BOOT_DIR}/10-tailscaled.sh" || true
 
   # `disable --now` stops the timers as well as disabling them.  A timer that
   # is only disabled stays active until the next reboot, and when it fires it
@@ -350,6 +368,8 @@ tailscale_uninstall() {
 
   # Drop the deleted units from systemd's memory.
   systemctl daemon-reload || true
+
+  echo "Tailscale removed.  Your settings and Tailscale state are still in ${TAILSCALE_ROOT}; delete that folder to remove them too."
 }
 
 tailscale_has_update() {
