@@ -15,6 +15,8 @@ export TAILSCALE_ROOT="${WORKDIR}"
 export TAILSCALED_DEFAULTS_FILE="${WORKDIR}/tailscaled.defaults"
 export SYSTEMD_UNIT_DIR="${WORKDIR}/systemd"
 export OS_RELEASE_FILE="${ROOT}/tests/os-release"
+export TAILSCALE_KEYRING_FILE="${WORKDIR}/tailscale-archive-keyring.gpg"
+export ON_BOOT_DIR="${WORKDIR}/on_boot.d"
 export PATH="${WORKDIR}:${PATH}"
 
 mkdir -p "${SYSTEMD_UNIT_DIR}"
@@ -67,10 +69,22 @@ exit 0
 EOF
 chmod +x "${WORKDIR}/apt"
 
+# apt-mark mock: `showauto tailscale-archive-keyring` lists the keyring package
+# as automatically installed only when ${WORKDIR}/keyring.auto exists.
+cat > "${WORKDIR}/apt-mark" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "${WORKDIR}/apt-mark.args"
+if [ "\$1" = "showauto" ] && [ -e "${WORKDIR}/keyring.auto" ]; then
+    echo "tailscale-archive-keyring"
+fi
+exit 0
+EOF
+chmod +x "${WORKDIR}/apt-mark"
+
 reset() {
     rm -f "${WORKDIR}"/*.args "${WORKDIR}/tailscaled.down" \
           "${WORKDIR}/systemctl.stop-fails" "${WORKDIR}/apt.install-fails" \
-          "${WORKDIR}/restore.polls"
+          "${WORKDIR}/restore.polls" "${WORKDIR}/keyring.auto"
     cp "${PACKAGE_ROOT}/tailscale-env" "${WORKDIR}/tailscale-env"
     printf 'PORT="41641"\nFLAGS=""\n' > "${TAILSCALED_DEFAULTS_FILE}"
 }
@@ -138,6 +152,26 @@ for unit in tailscale-install.service tailscale-install.timer \
             tailscale-cert-renewal.service tailscale-cert-renewal.timer; do
     [[ ! -e "${SYSTEMD_UNIT_DIR}/${unit}" ]]; assert "uninstall removes ${unit}"
 done
+
+# ── uninstall removes what install left outside the package folder ────────────
+reset
+mkdir -p "${ON_BOOT_DIR}"
+touch "${ON_BOOT_DIR}/10-tailscaled.sh" "${TAILSCALE_KEYRING_FILE}" "${WORKDIR}/keyring.auto"
+
+output=$("${ROOT}/package/manage.sh" uninstall 2>&1); assert "uninstall succeeds"
+
+apt_args="$(cat "${WORKDIR}/apt.args")"
+assert_contains "$apt_args" "^purge -y tailscale$" "uninstall purges the tailscale package"
+assert_not_contains "$apt_args" "^remove " "uninstall does not leave package configuration behind"
+assert_contains "$apt_args" "^purge -y tailscale-archive-keyring$" "uninstall purges the automatically installed keyring package"
+[[ ! -e "${TAILSCALE_KEYRING_FILE}" ]]; assert "uninstall removes the keyring file"
+[[ ! -e "${ON_BOOT_DIR}/10-tailscaled.sh" ]]; assert "uninstall removes the boot hook so Tailscale is not reinstalled at boot"
+assert_file_exists "${WORKDIR}/tailscale-env" "uninstall keeps the user's settings"
+assert_contains "$output" "still in ${WORKDIR}" "uninstall says where the settings and state were kept"
+
+reset
+"${ROOT}/package/manage.sh" uninstall >/dev/null 2>&1; assert "uninstall succeeds when the keyring package was installed manually"
+assert_not_contains "$(cat "${WORKDIR}/apt.args")" "tailscale-archive-keyring" "uninstall keeps a keyring package the user installed on purpose"
 
 # ── apt waits for UniFi's post-update application restore ────────────────────
 # ubnt-dpkg-restore.service SIGKILLs whatever holds the dpkg lock when one of

@@ -93,6 +93,8 @@ To remove Tailscale, run the following command.
 /data/tailscale/manage.sh uninstall
 ```
 
+This removes Tailscale, its apt source and keyring, the boot hook, and the systemd units this package installed. Your settings and Tailscale state stay in `/data/tailscale`; delete that folder as well if you want to remove them.
+
 ## Contributing
 
 If you have an idea for how this can be improved, please create a [PR](https://github.com/SierraSoftworks/tailscale-unifi/pulls), and we’ll be happy to incorporate the changes.
