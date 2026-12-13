@@ -250,6 +250,9 @@ Example:
 tailscale up --advertise-exit-node --advertise-routes="10.0.0.0/24" --snat-subnet-routes=false --accept-routes --reset
 ```
 
+> [!WARNING]
+> `--accept-routes` puts every subnet advertised on your tailnet into Tailscale's routing table 52, and Tailscale's rule for that table (priority 5270) is checked before UniFi's main table (priority 32000). If this gateway also reaches another site over Site Magic, a UniFi Site-to-Site VPN, or OSPF, and that site's subnet is advertised on your tailnet too, traffic to it goes through Tailscale instead of the UniFi tunnel, usually much more slowly. `--accept-routes` is all or nothing, so on such a gateway either use `--accept-routes=false` or stop advertising those subnets on your tailnet. To see which path is used, run `ip route get <address-at-the-other-site>`: `dev tailscale0` means Tailscale is carrying the traffic.
+
 For more details on available options, see the official [tailscale up command documentation][tailscale-up-docs].
 
 ### Why can’t I see a Tailscale network interface?
