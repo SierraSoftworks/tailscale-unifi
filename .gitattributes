@@ -1,4 +1,6 @@
 * text=auto
 
 *.sh text eol=lf
-tailscale-env text eol=lf
+# Everything under package/ is installed on the device (systemd units, tailscale-env).
+package/** text eol=lf
+tests/os-release text eol=lf

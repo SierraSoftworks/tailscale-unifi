@@ -18,16 +18,18 @@ concurrency:
 jobs:
   release:
     name: "Publish"
+    # Releases are tagged from the commit that ran, so only ever from main.
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-slim
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: ./tests/run.sh
       - run: ./build/package.sh ./ ./dist
-      - uses: SierraSoftworks/gh-releases@a1d47201b036e0d4843d05ce56bde67dc262b95f
+      - uses: SierraSoftworks/gh-releases@a1d47201b036e0d4843d05ce56bde67dc262b95f # v1.1.0
         id: release
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
@@ -38,4 +40,8 @@ jobs:
           files: |
             ./dist/tailscale-unifi.tgz
             ./dist/tailscale-unifi.tgz | tailscale-udm.tgz
-      - run: echo "Published [${{ steps.release.outputs.tag }}](${{ steps.release.outputs.url }})" >> "$GITHUB_STEP_SUMMARY"
+      - name: Summary
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          URL: ${{ steps.release.outputs.url }}
+        run: echo "Published [$TAG]($URL)" >> "$GITHUB_STEP_SUMMARY"
