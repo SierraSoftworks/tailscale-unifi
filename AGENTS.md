@@ -8,6 +8,29 @@ Guidance for AI agents (and the people steering them) contributing to this repos
 
 Most users install it by piping `install.sh` into `sh` over SSH, then run `tailscale up`. They are not shell experts. Many reach their network remotely only through Tailscale, so a failed install, update, or restart can lock them out of the device and the home network behind it. Judge every change from their point of view.
 
+## A person has to be involved
+
+We accept AI-assisted work. We don't review work that no person has read. If you are an agent:
+
+- **Stop before you submit.** Don't open an issue or PR, or post a comment or review, on your own. Prepare the branch and a draft, then hand both to the person you are working for. Submit only after they have read the whole diff or draft and told you to go ahead. A request to "fix this and open a PR" made before they saw the result doesn't count.
+- **Identify yourself.** Start the body of every AI-assisted issue and PR with this line:
+
+  ```text
+  AI-assisted: <tool and model> | Read by a person: <yes/no> | Run on a device: <yes/no>
+  ```
+
+  Start comments you write with `AI-assisted: <tool and model>`.
+
+- **Don't answer for the person.** Write "yes" or tick a template box only if it really happened: they told you they read it, or one of you ran it. If you don't know, the answer is "no".
+- **Use the template.** `gh pr create --body` and the API skip it, so copy in `.github/PULL_REQUEST_TEMPLATE.md` and fill it out, including the AI box and how you used the tool. For issues, use the headings from the matching form in `.github/ISSUE_TEMPLATE/`.
+- **Let the person explain why.** They should say in their own words what problem they hit and why this change fixes it. They also need to understand the change well enough to answer review comments. Don't post generated replies they haven't read.
+- **Non-maintainers may have only one AI-assisted PR open at a time.**
+- **Never approve or merge your own PR.**
+
+If nobody has read the code, don't open a PR. Open an issue that describes the problem instead: what happened, what you expected, the device model and UniFi OS version, the command you ran, and its output with any keys removed. That is more useful to us than unread code. Report only problems someone has actually hit or reproduced, not ones guessed from reading the code.
+
+PRs that no person has read will be closed without review.
+
 ## Scope
 
 **In scope:**
@@ -34,9 +57,10 @@ If you are unsure whether something is in scope, open an issue and ask before wr
 3. **No new tools, languages, or dependencies without asking first.** Don't add new CI jobs, linters, or package manifests without an issue where a maintainer has agreed.
 4. **No style-only churn.** Do not mix formatting changes into behavior changes.
 5. **Don't change user-facing behavior silently.** If a change makes a previously working install, update, or command behave differently, say so plainly in the PR description.
-6. **Link an issue.** Reference the issue the PR fixes (`Fixes #123`). For anything beyond a small bug fix, the issue should exist and be agreed upon before the PR.
+6. **Agree on it first.** A small bug fix can go straight to a PR. Anything bigger needs an issue where a maintainer has agreed. Link the issue if there is one (`Fixes #123`), but don't open one only to have something to link.
 7. **Use conventional commit titles**, such as `fix: ...`, `feat: ...`, `test: ...`, `docs: ...`, `ci: ...`.
 8. **Don't add a CHANGELOG or bump a version.** Maintainers publish releases from the Release workflow, and release notes are generated from PR titles (`.github/release.yml`), so write a clear PR title.
+9. **Look for existing work.** Search open and closed issues and PRs first. Don't open a second PR for the same change, or bring back a declined idea unless you have new information.
 
 ## What users rely on
 
@@ -55,7 +79,7 @@ Users and their scripts depend on these. Don't change any of them without an agr
 - Keep paths overridable through the existing environment variables (`TAILSCALE_ROOT`, `SYSTEMD_UNIT_DIR`, `TAILSCALED_DEFAULTS_FILE`, `UNIFI_CONFIG_DIR`, and so on), with the real paths as defaults, so the tests can run against a temporary directory.
 - Don't `source` `tailscale-env` in code paths that only need to read a setting. Parse it, as `read_env_setting` does.
 - Match the indentation of the file you are editing (2 spaces in `manage.sh`, 4 in the tests).
-- The code must pass ShellCheck with no new warnings, using the same options as CI (`-e SC2148 -x`).
+- The code must pass ShellCheck with no new warnings, using the same options as CI (`-S warning -x`).
 - If a new file has to ship, make sure `build/package.sh` puts it in the package.
 
 ## Safety rules
@@ -93,19 +117,14 @@ These scripts run as root on the device the user may be connected through.
 - In the PR description, say exactly what you ran: the tests, ShellCheck, the device model and UniFi OS version, whether you rebooted, and whether you went through a firmware update, and what you didn't.
 - If CI hasn't run yet (fork workflows need maintainer approval), say so rather than reporting it as passing.
 
-## AI disclosure
-
-- Tick the AI box in the PR template and say which tool you used and how.
-- Say what a human actually checked: what was read, what was run, and what was not.
-- Non-maintainers may have only one AI-assisted PR open at a time.
-- An agent must not approve or merge its own PR.
-
 ## Before you open a PR
 
-- [ ] It's in scope, and it's one change
-- [ ] There's an agreed issue, and the PR links it
+- [ ] A person has read the whole diff, can explain it, and said to submit it
+- [ ] The PR body starts with the `AI-assisted:` line, if AI was used, and includes the filled-out template
+- [ ] It's in scope, it's one change, and nobody has already proposed it
+- [ ] There's an agreed issue and the PR links it, unless it's a small bug fix
 - [ ] Install commands, paths, `manage.sh` commands, and `tailscale-env` defaults are unchanged, unless agreed
 - [ ] No new tools, languages, or dependencies, unless agreed
 - [ ] Tests added or updated, and `./tests/run.sh` passes
 - [ ] ShellCheck passes, and the package builds
-- [ ] The PR description says what changed, why, how it was tested, and how AI was used
+- [ ] The PR description says what changed, why, how it was tested, what wasn't, and how AI was used
