@@ -97,7 +97,9 @@ This removes Tailscale, its apt source and keyring, the boot hook, and the syste
 
 ## Contributing
 
-If you have an idea for how this can be improved, please create a [PR](https://github.com/SierraSoftworks/tailscale-unifi/pulls), and we’ll be happy to incorporate the changes.
+If you have a small fix, please create a [PR](https://github.com/SierraSoftworks/tailscale-unifi/pulls), and we’ll be happy to incorporate the changes. For anything bigger, please open an [issue](https://github.com/SierraSoftworks/tailscale-unifi/issues) first so we can agree on the approach.
+
+Using AI? Follow [AGENTS.md](AGENTS.md): start your issue or PR with its `AI-assisted:` line, read everything before you submit it, and keep to one AI-assisted PR at a time. PRs that no person has read will be closed without review.
 
 ## Troubleshooting
 
