@@ -233,6 +233,28 @@ sync_tailscaled_environment() {
   fi
 }
 
+# apply_ipv4_forwarding
+#
+# Subnet routers and exit nodes in TUN mode need net.ipv4.ip_forward=1.  Gateways
+# enable it themselves, but a Cloud Key does not, and a firmware update wipes
+# anything the user put in /etc/sysctl.d.  When TAILSCALE_IPV4_FORWARDING="true",
+# turn it on for the running kernel; on-boot repeats this on every boot, so there
+# is nothing in /etc to restore or clean up.  Any other value leaves the device's
+# setting alone.  Callers must have loaded tailscale-env.
+#
+# A failure only prints a warning: Tailscale still has to start, because it may be
+# the user's only way in to fix it.
+apply_ipv4_forwarding() {
+  [ "${TAILSCALE_IPV4_FORWARDING:-false}" = "true" ] || return 0
+  [ "$(sysctl -n net.ipv4.ip_forward 2>/dev/null)" != "1" ] || return 0
+
+  echo "Enabling IPv4 forwarding..."
+  sysctl -w net.ipv4.ip_forward=1 >/dev/null || {
+    echo "Warning: failed to enable IPv4 forwarding, so advertised routes will not work."
+    echo "You can enable it manually using 'sysctl -w net.ipv4.ip_forward=1'."
+  }
+}
+
 # tailscale_install [version]
 #
 # Every failure path returns non-zero instead of exiting, and the steps that
@@ -308,6 +330,8 @@ tailscale_install() {
 
   echo "Configuring Tailscaled environment..."
   sync_tailscaled_environment
+
+  apply_ipv4_forwarding
 
   echo "Restarting Tailscale daemon to detect new configuration..."
   systemctl restart tailscaled.service || {
@@ -769,6 +793,10 @@ case $1 in
     # below fail.
     ensure_systemd_units
     repair_cert_renewal_units_if_configured
+
+    # Before anything that needs the network or waits for apt, so routes on a
+    # device where Tailscale is already running are not held up by an update.
+    apply_ipv4_forwarding
 
     if ! command -v tailscale >/dev/null 2>&1; then
       tailscale_install
