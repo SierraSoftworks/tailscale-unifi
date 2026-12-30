@@ -219,6 +219,10 @@ Set your Tailscale configuration as you would on any other machine.
 tailscale up --advertise-routes="10.0.0.0/24,192.168.0.0/24"
 ```
 
+Advertised routes also need IPv4 forwarding. Gateways enable it by default, but other devices, such as the Cloud Key Gen2 Plus, may not. If `sysctl net.ipv4.ip_forward` reports `0`, set `TAILSCALE_IPV4_FORWARDING="true"` in `/data/tailscale/tailscale-env`, then run `/data/tailscale/manage.sh install!` to apply it. This restarts `tailscaled`. The setting is applied again on every boot, including after a firmware update.
+
+To stop managing it, set the value back to `"false"`; the device returns to its own default at the next reboot.
+
 ### Can I automatically route traffic from machines on my local network to Tailscale endpoints?
 
 Yes! As of January 30, 2025, [two][tailscale-pr10828] [changes][tailscale-pr14452] to Tailscale made this possible. Much credit goes to @tomvoss and @jasonwbarnett, who contributed significant effort to the initial implementation, detailed in [this GitHub discussion][tailnet-routing-discussion]. Before continuing, review Tailscale’s [subnet router documentation][tailscale-subnet-router-docs] and make sure you understand subnet routers independently of UniFi OS.
@@ -226,7 +230,7 @@ Yes! As of January 30, 2025, [two][tailscale-pr10828] [changes][tailscale-pr1445
 #### Prerequisites
 
 > [!NOTE]
-> You do not need to manually enable `net.ipv4.ip_forward` on your UniFi OS device, as it is enabled by default. If you want to confirm its status, run:
+> You do not need to manually enable `net.ipv4.ip_forward` on a UniFi gateway, as it is enabled by default. On other devices, such as a Cloud Key, see [How do I advertise routes?](#how-do-i-advertise-routes). If you want to confirm its status, run:
 
 ```sh
 sysctl net.ipv4.ip_forward
@@ -254,6 +258,7 @@ TAILSCALE_FLAGS=""
 TAILSCALE_AUTOUPDATE="true"
 TAILSCALE_CHANNEL="stable"
 TAILSCALE_ADVISORIES="true"
+TAILSCALE_IPV4_FORWARDING="false"
 ```
 
 Then re-configure Tailscale by running `/data/tailscale/manage.sh install!`, which updates your `/etc/default/tailscaled` file to use the new configuration and restarts the `tailscaled` service.
