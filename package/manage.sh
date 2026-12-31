@@ -233,6 +233,24 @@ sync_tailscaled_environment() {
   fi
 }
 
+# A firmware update can leave the tailscale dpkg package incompletely installed
+# even though the tailscale command still exists.  Such a package can also stop
+# UniFi from restoring its own applications.  Held, fully installed packages are
+# healthy, and a binary without a dpkg record keeps the previous behavior.
+tailscale_package_incomplete() {
+  command -v dpkg-query >/dev/null 2>&1 || return 1
+  _dpkg_status="$(dpkg-query -W -f='${db:Status-Abbrev}\n' tailscale 2>/dev/null || true)"
+  case "$_dpkg_status" in
+    iH*|iU*|iF*|hH*|hU*|hF*|i?R*|h?R*) return 0 ;;
+  esac
+  return 1
+}
+
+# The version dpkg recorded, used to repair Tailscale without changing versions.
+tailscale_package_version() {
+  dpkg-query -W -f='${Version}\n' tailscale 2>/dev/null || true
+}
+
 # tailscale_install [version]
 #
 # Every failure path returns non-zero instead of exiting, and the steps that
@@ -277,19 +295,33 @@ tailscale_install() {
       return 1
   }
 
+  # Check after waiting for UniFi's restore.  Plain apt install of the same
+  # version may leave a half-installed package as it is, and dpkg --configure
+  # cannot repair a package that requires reinstallation.
+  _reinstall=""
+  if tailscale_package_incomplete; then
+    echo "The Tailscale package is not fully installed; reinstalling it..."
+    _reinstall="--reinstall"
+  fi
+
   # Install Tailscale with version pinning if available, otherwise install latest from repo
   if [ -n "$tailscale_version" ] && [ "$tailscale_version" != "null" ]; then
     echo "Installing Tailscale ${tailscale_version}..."
-    apt install -y tailscale="${tailscale_version}" || {
+    apt install -y ${_reinstall:+"$_reinstall"} tailscale="${tailscale_version}" || {
         echo "Failed to install Tailscale ${tailscale_version}"
         return 1
     }
   else
     echo "Installing latest Tailscale from repository (version unavailable)..."
-    apt install -y tailscale || {
+    apt install -y ${_reinstall:+"$_reinstall"} tailscale || {
         echo "Failed to install Tailscale"
         return 1
     }
+  fi
+
+  if [ -n "$_reinstall" ] && tailscale_package_incomplete; then
+    echo "The Tailscale package is still not fully installed after reinstalling it."
+    return 1
   fi
 
   echo "Configuring Tailscale port..."
@@ -722,13 +754,17 @@ case $1 in
     tailscale_start
     ;;
   "install")
-    if systemctl is-active --quiet tailscaled; then
+    if systemctl is-active --quiet tailscaled && ! tailscale_package_incomplete; then
       echo "Tailscale is already installed and running, if you wish to update it, run '$0 update'"
       echo "If you have changed ${TAILSCALE_ROOT}/tailscale-env or wish to force a reinstall, run '$0 install!'"
       exit 0
     fi
 
-    tailscale_install "$2"
+    if [ -z "${2:-}" ] && tailscale_package_incomplete; then
+      tailscale_install "$(tailscale_package_version)"
+    else
+      tailscale_install "$2"
+    fi
     ;;
   "install!")
     tailscale_install "$2"
@@ -772,6 +808,8 @@ case $1 in
 
     if ! command -v tailscale >/dev/null 2>&1; then
       tailscale_install
+    elif tailscale_package_incomplete; then
+      tailscale_install "$(tailscale_package_version)"
     fi
 
     if [ "${TAILSCALE_AUTOUPDATE}" = "true" ]; then
