@@ -234,9 +234,8 @@ sync_tailscaled_environment() {
 }
 
 # A firmware update can leave the tailscale dpkg package incompletely installed
-# even though the tailscale command still exists.  Such a package can also stop
-# UniFi from restoring its own applications.  Held, fully installed packages are
-# healthy, and a binary without a dpkg record keeps the previous behavior.
+# even though the tailscale command still exists. Held, fully installed packages
+# are healthy, and a binary without a dpkg record keeps the previous behavior.
 tailscale_package_incomplete() {
   command -v dpkg-query >/dev/null 2>&1 || return 1
   _dpkg_status="$(dpkg-query -W -f='${db:Status-Abbrev}\n' tailscale 2>/dev/null || true)"
@@ -298,28 +297,48 @@ tailscale_install() {
   # Check after waiting for UniFi's restore.  Plain apt install of the same
   # version may leave a half-installed package as it is, and dpkg --configure
   # cannot repair a package that requires reinstallation.
+  _repairing=""
   _reinstall=""
+  _was_held=""
   if tailscale_package_incomplete; then
     echo "The Tailscale package is not fully installed; reinstalling it..."
-    _reinstall="--reinstall"
+    _repairing="true"
+    # apt rejects --reinstall for unpacked or half-configured packages; a plain
+    # install completes those states.
+    case "$_dpkg_status" in
+      ?H*|??R*) _reinstall="--reinstall" ;;
+    esac
+    case "$_dpkg_status" in
+      h*) _was_held="true" ;;
+    esac
   fi
 
   # Install Tailscale with version pinning if available, otherwise install latest from repo
+  _install_failed=""
   if [ -n "$tailscale_version" ] && [ "$tailscale_version" != "null" ]; then
     echo "Installing Tailscale ${tailscale_version}..."
     apt install -y ${_reinstall:+"$_reinstall"} tailscale="${tailscale_version}" || {
         echo "Failed to install Tailscale ${tailscale_version}"
-        return 1
+        _install_failed="true"
     }
   else
     echo "Installing latest Tailscale from repository (version unavailable)..."
     apt install -y ${_reinstall:+"$_reinstall"} tailscale || {
         echo "Failed to install Tailscale"
+        _install_failed="true"
+    }
+  fi
+
+  if [ -n "$_was_held" ]; then
+    apt-mark hold tailscale || {
+        echo "Failed to restore the hold on the Tailscale package"
         return 1
     }
   fi
 
-  if [ -n "$_reinstall" ] && tailscale_package_incomplete; then
+  [ -z "$_install_failed" ] || return 1
+
+  if [ -n "$_repairing" ] && tailscale_package_incomplete; then
     echo "The Tailscale package is still not fully installed after reinstalling it."
     return 1
   fi
@@ -754,7 +773,13 @@ case $1 in
     tailscale_start
     ;;
   "install")
-    if systemctl is-active --quiet tailscaled && ! tailscale_package_incomplete; then
+    if systemctl is-active --quiet tailscaled && tailscale_package_incomplete; then
+      _repair_version="$(tailscale_package_version)"
+      echo "The Tailscale package is not fully installed and tailscaled is running. Repairing it will restart Tailscale. Run '$0 install!${_repair_version:+ ${_repair_version}}' to repair it and restart the daemon."
+      exit 1
+    fi
+
+    if systemctl is-active --quiet tailscaled; then
       echo "Tailscale is already installed and running, if you wish to update it, run '$0 update'"
       echo "If you have changed ${TAILSCALE_ROOT}/tailscale-env or wish to force a reinstall, run '$0 install!'"
       exit 0
@@ -809,10 +834,21 @@ case $1 in
     if ! command -v tailscale >/dev/null 2>&1; then
       tailscale_install
     elif tailscale_package_incomplete; then
-      tailscale_install "$(tailscale_package_version)"
+      case "$_dpkg_status" in
+        h*) _boot_was_held="true" ;;
+      esac
+      tailscale_install "$(tailscale_package_version)" || {
+        echo "Tailscale package repair failed, continuing with the existing installation"
+        _boot_repair_failed="true"
+      }
     fi
 
-    if [ "${TAILSCALE_AUTOUPDATE}" = "true" ]; then
+    _boot_skip_update=""
+    if [ "${_boot_was_held:-}" = "true" ]; then
+      _boot_skip_update="true"
+    fi
+
+    if [ "${TAILSCALE_AUTOUPDATE}" = "true" ] && [ -z "$_boot_skip_update" ]; then
       if tailscale_has_update; then
         tailscale_update || echo "Update failed, continuing with the installed version"
       else
@@ -821,6 +857,9 @@ case $1 in
     fi
 
     tailscale_start
+    if [ -n "${_boot_repair_failed:-}" ] && tailscale_package_incomplete; then
+      exit 1
+    fi
     ;;
   "cert")
     shift

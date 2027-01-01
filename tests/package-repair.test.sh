@@ -79,16 +79,28 @@ case "\$1" in
         fi
         ;;
     "is-active") [ ! -e "${WORKDIR}/tailscaled.down" ] ;;
-    "restart")   [ ! -e "${WORKDIR}/tailscaled.down" ] ;;
+    "restart")
+        [ ! -e "${WORKDIR}/restart.starts" ] || rm -f "${WORKDIR}/tailscaled.down"
+        [ ! -e "${WORKDIR}/tailscaled.down" ] ;;
     *) exit 0 ;;
 esac
 EOF
 chmod +x "${WORKDIR}/dpkg-query" "${WORKDIR}/apt" "${WORKDIR}/systemctl"
 
+cat > "${WORKDIR}/apt-mark" <<EOF
+#!/usr/bin/env bash
+echo "apt-mark \$*" >> "${WORKDIR}/events"
+if [ "\$1" = "hold" ]; then
+    status="\$(cat "${WORKDIR}/dpkg.status")"
+    printf 'h%s\n' "\${status:1}" > "${WORKDIR}/dpkg.status"
+fi
+EOF
+chmod +x "${WORKDIR}/apt-mark"
+
 reset() {
     rm -f "${WORKDIR}"/*.args "${WORKDIR}"/apt.fails "${WORKDIR}"/apt.no-repair \
           "${WORKDIR}"/dpkg.status "${WORKDIR}"/events "${WORKDIR}"/restore.* \
-          "${WORKDIR}"/tailscaled.down
+          "${WORKDIR}"/tailscaled.down "${WORKDIR}"/restart.starts
     cp "${PACKAGE_ROOT}/tailscale-env" "${WORKDIR}/tailscale-env"
     sed -i 's/^TAILSCALE_AUTOUPDATE=.*/TAILSCALE_AUTOUPDATE="false"/' "${WORKDIR}/tailscale-env" "${PACKAGE_ROOT}/tailscale-env"
     printf 'PORT="41641"\nFLAGS=""\n' > "${TAILSCALED_DEFAULTS_FILE}"
@@ -124,12 +136,19 @@ expect_installs() {
 
 
 
-for state in 'iHR' 'iH ' 'iU ' 'iF ' 'hHR' 'hiR'; do
+for state in 'iHR' 'iH ' 'iU ' 'iF ' 'hHR' 'hiR' 'hU ' 'hF '; do
     reset "$state"
     run_manage on-boot
     [[ $result -eq 0 ]]; assert "on-boot repairs package in state '$state'"
-    expect_installs "install -y --reinstall tailscale=1.1.0" "on-boot reinstalls the recorded version for '$state'"
+    case "$state" in
+        ?H*|??R*) expected="install -y --reinstall tailscale=1.1.0" ;;
+        *) expected="install -y tailscale=1.1.0" ;;
+    esac
+    expect_installs "$expected" "on-boot repairs the recorded version for '$state'"
     assert_eq "$(cat "${WORKDIR}/tailscaled.state")" "tailscale state" "repair keeps Tailscale state"
+    case "$state" in
+        h*) assert_eq "$(cat "${WORKDIR}/dpkg.status")" "hi " "repair preserves the package hold" ;;
+    esac
 done
 
 for state in 'ii ' 'hi ' 'rc ' 'dH ' 'it ' 'iW '; do
@@ -162,10 +181,28 @@ mock "${WORKDIR}/jq" "1.2.0"
 
 reset 'iHR'
 run_manage install
-[[ $result -eq 0 ]]; assert "install repairs a half-installed package while tailscaled is running"
-expect_installs "install -y --reinstall tailscale=1.1.0" "install reinstalls the recorded version"
+[[ $result -ne 0 ]]; assert "install refuses to restart a running daemon to repair a package"
+assert_contains "$output" "install!" "install points to the forced install command"
+assert_contains "$output" "${PACKAGE_ROOT}/manage.sh install! 1.1.0'" "install suggests repairing the recorded version"
+expect_installs "" "refused install does not change the package"
+assert_not_contains "$(cat "${WORKDIR}/systemctl.args")" "restart" "refused install does not restart tailscaled"
+
+run_manage install! 1.1.0
+[[ $result -eq 0 ]]; assert "following the suggested repair command succeeds"
+expect_installs "install -y --reinstall tailscale=1.1.0" "suggested repair command keeps the recorded version"
 
 reset 'iHR'
+run_manage install 1.3.0
+[[ $result -ne 0 ]]; assert "install with an explicit version also refuses to restart a running daemon"
+assert_not_contains "$(cat "${WORKDIR}/systemctl.args" 2>/dev/null || true)" "restart" "explicit version does not restart tailscaled"
+
+reset 'iHR'
+touch "${WORKDIR}/tailscaled.down" "${WORKDIR}/restart.starts"
+run_manage install
+expect_installs "install -y --reinstall tailscale=1.1.0" "install reinstalls the recorded version when daemon is stopped"
+
+reset 'iHR'
+touch "${WORKDIR}/tailscaled.down" "${WORKDIR}/restart.starts"
 run_manage install 1.3.0
 [[ $result -eq 0 ]]; assert "install repairs with an explicitly requested version"
 expect_installs "install -y --reinstall tailscale=1.3.0" "install honors the requested version"
@@ -227,6 +264,47 @@ run_manage on-boot
 unset UNIFI_RESTORE_TIMEOUT
 [[ $result -ne 0 ]]; assert "repair fails when UniFi application restore times out"
 [[ ! -e "${WORKDIR}/apt.args" ]]; assert "repair does not run apt while UniFi application restore is running"
+
+
+for state in 'iHR' 'iU ' 'iF '; do
+    reset "$state"
+    touch "${WORKDIR}/apt.fails"
+    run_manage on-boot
+    [[ $result -ne 0 ]]; assert "on-boot reports failure for '$state'"
+    [[ "$(grep -c '^start tailscaled' "${WORKDIR}/systemctl.args" || true)" -ge 1 ]]
+    assert "on-boot still starts the existing daemon after failed repair of '$state'"
+done
+
+for state in 'iU ' 'iF '; do
+    reset "$state"
+    touch "${WORKDIR}/apt.no-repair"
+    run_manage on-boot
+    [[ $result -ne 0 ]]; assert "on-boot fails when plain install leaves '$state' incomplete"
+    assert_contains "$output" "still not fully installed" "on-boot checks completeness after repairing '$state'"
+done
+
+reset 'hHR'
+sed -i 's/^TAILSCALE_AUTOUPDATE=.*/TAILSCALE_AUTOUPDATE="true"/' "${WORKDIR}/tailscale-env" "${PACKAGE_ROOT}/tailscale-env"
+run_manage on-boot
+[[ $result -eq 0 ]]; assert "on-boot repairs a held package with automatic updates enabled"
+expect_installs "install -y --reinstall tailscale=1.1.0" "held package is not automatically updated after repair"
+assert_eq "$(cat "${WORKDIR}/dpkg.status")" "hi " "held package remains held with automatic updates enabled"
+
+reset 'hHR'
+touch "${WORKDIR}/apt.fails"
+sed -i 's/^TAILSCALE_AUTOUPDATE=.*/TAILSCALE_AUTOUPDATE="true"/' "${WORKDIR}/tailscale-env" "${PACKAGE_ROOT}/tailscale-env"
+run_manage on-boot
+[[ $result -ne 0 ]]; assert "failed repair of a held package is reported"
+expect_installs "install -y --reinstall tailscale=1.1.0" "failed repair does not automatically update a held package"
+assert_eq "$(cat "${WORKDIR}/dpkg.status")" "hHR" "failed repair preserves the hold"
+
+reset 'iHR'
+touch "${WORKDIR}/apt.fails"
+sed -i 's/^TAILSCALE_AUTOUPDATE=.*/TAILSCALE_AUTOUPDATE="true"/' "${WORKDIR}/tailscale-env" "${PACKAGE_ROOT}/tailscale-env"
+run_manage on-boot
+[[ $result -ne 0 ]]; assert "on-boot reports an unsuccessful repair and update"
+[[ "$(grep -c '^start tailscaled' "${WORKDIR}/systemctl.args" || true)" -ge 1 ]]
+assert "on-boot starts the daemon after unsuccessful repair and automatic update"
 
 # Missing binary: keep the existing behavior and use the latest version.
 reset 'iHR'
