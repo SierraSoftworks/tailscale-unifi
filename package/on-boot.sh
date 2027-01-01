@@ -9,6 +9,8 @@ set -e
 #
 # All of the boot-time logic (unit repair, reinstall, update, start) lives in
 # manage.sh's "on-boot" handler, so this just delegates to it instead of
-# duplicating OS detection.  UniFi OS 1.x (which used /mnt/data) is no longer
-# supported.
-exec /data/tailscale/manage.sh on-boot
+# duplicating OS detection.  With --handoff it only repairs the systemd units and
+# starts tailscale-install.service, because this hook can be killed by
+# udm-boot.service's start timeout.  UniFi OS 1.x (which used /mnt/data) is no
+# longer supported.
+exec /data/tailscale/manage.sh on-boot --handoff
