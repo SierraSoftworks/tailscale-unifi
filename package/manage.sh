@@ -770,6 +770,17 @@ case $1 in
     ensure_systemd_units
     repair_cert_renewal_units_if_configured
 
+    # The on_boot.d hook passes --handoff.  It runs inside udm-boot.service,
+    # which systemd kills when it reaches its start timeout, and an apt install
+    # killed half way leaves the package half-installed.  Leave the rest to
+    # tailscale-install.service, which has no start timeout and is ordered after
+    # UniFi's restore.  Don't wait for it: the restore may be waiting for the hook.
+    if [ "${2:-}" = "--handoff" ]; then
+      echo "Starting tailscale-install.service to install, update and start Tailscale..."
+      systemctl start --no-block tailscale-install.service
+      exit 0
+    fi
+
     if ! command -v tailscale >/dev/null 2>&1; then
       tailscale_install
     fi
