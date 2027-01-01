@@ -300,6 +300,7 @@ tailscale_install() {
   _repairing=""
   _reinstall=""
   _was_held=""
+  _hold_failed=""
   if tailscale_package_incomplete; then
     echo "The Tailscale package is not fully installed; reinstalling it..."
     _repairing="true"
@@ -332,7 +333,7 @@ tailscale_install() {
   if [ -n "$_was_held" ]; then
     apt-mark hold tailscale || {
         echo "Failed to restore the hold on the Tailscale package"
-        return 1
+        _hold_failed="true"
     }
   fi
 
@@ -382,6 +383,8 @@ tailscale_install() {
   }
 
   print_device_advisories
+
+  [ -z "$_hold_failed" ] || return 1
 
   echo "Installation complete, run '$0 start' to start Tailscale"
 }
@@ -837,6 +840,10 @@ case $1 in
       case "$_dpkg_status" in
         h*) _boot_was_held="true" ;;
       esac
+      # Repairing can wait up to UNIFI_RESTORE_TIMEOUT for UniFi's restore, so
+      # bring the existing installation up first.  Don't block: in the boot hook,
+      # tailscaled may be queued behind units that are waiting for the hook.
+      systemctl start --no-block tailscaled || true
       tailscale_install "$(tailscale_package_version)" || {
         echo "Tailscale package repair failed, continuing with the existing installation"
         _boot_repair_failed="true"
@@ -850,14 +857,18 @@ case $1 in
 
     if [ "${TAILSCALE_AUTOUPDATE}" = "true" ] && [ -z "$_boot_skip_update" ]; then
       if tailscale_has_update; then
-        tailscale_update || echo "Update failed, continuing with the installed version"
+        if tailscale_update; then
+          _boot_repair_failed=""
+        else
+          echo "Update failed, continuing with the installed version"
+        fi
       else
         echo "No update available or unable to check"
       fi
     fi
 
     tailscale_start
-    if [ -n "${_boot_repair_failed:-}" ] && tailscale_package_incomplete; then
+    if [ -n "${_boot_repair_failed:-}" ]; then
       exit 1
     fi
     ;;

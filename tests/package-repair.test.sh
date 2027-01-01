@@ -53,6 +53,11 @@ if [ "\$1" = "install" ]; then
         echo "E: mocked install failure"
         exit 100
     fi
+    if [ -e "${WORKDIR}/apt.fails-once" ]; then
+        rm -f "${WORKDIR}/apt.fails-once"
+        echo "E: mocked install failure"
+        exit 100
+    fi
     if [ -e "${WORKDIR}/dpkg.status" ] && [ ! -e "${WORKDIR}/apt.no-repair" ]; then
         printf 'ii \n' > "${WORKDIR}/dpkg.status"
     fi
@@ -80,6 +85,7 @@ case "\$1" in
         ;;
     "is-active") [ ! -e "${WORKDIR}/tailscaled.down" ] ;;
     "restart")
+        [ ! -e "${WORKDIR}/restart.fails" ] || exit 1
         [ ! -e "${WORKDIR}/restart.starts" ] || rm -f "${WORKDIR}/tailscaled.down"
         [ ! -e "${WORKDIR}/tailscaled.down" ] ;;
     *) exit 0 ;;
@@ -91,6 +97,7 @@ cat > "${WORKDIR}/apt-mark" <<EOF
 #!/usr/bin/env bash
 echo "apt-mark \$*" >> "${WORKDIR}/events"
 if [ "\$1" = "hold" ]; then
+    [ ! -e "${WORKDIR}/hold.fails" ] || exit 1
     status="\$(cat "${WORKDIR}/dpkg.status")"
     printf 'h%s\n' "\${status:1}" > "${WORKDIR}/dpkg.status"
 fi
@@ -100,7 +107,8 @@ chmod +x "${WORKDIR}/apt-mark"
 reset() {
     rm -f "${WORKDIR}"/*.args "${WORKDIR}"/apt.fails "${WORKDIR}"/apt.no-repair \
           "${WORKDIR}"/dpkg.status "${WORKDIR}"/events "${WORKDIR}"/restore.* \
-          "${WORKDIR}"/tailscaled.down "${WORKDIR}"/restart.starts
+          "${WORKDIR}"/tailscaled.down "${WORKDIR}"/restart.starts \
+          "${WORKDIR}"/restart.fails "${WORKDIR}"/hold.fails "${WORKDIR}"/apt.fails-once
     cp "${PACKAGE_ROOT}/tailscale-env" "${WORKDIR}/tailscale-env"
     sed -i 's/^TAILSCALE_AUTOUPDATE=.*/TAILSCALE_AUTOUPDATE="false"/' "${WORKDIR}/tailscale-env" "${PACKAGE_ROOT}/tailscale-env"
     printf 'PORT="41641"\nFLAGS=""\n' > "${TAILSCALED_DEFAULTS_FILE}"
@@ -264,6 +272,8 @@ run_manage on-boot
 unset UNIFI_RESTORE_TIMEOUT
 [[ $result -ne 0 ]]; assert "repair fails when UniFi application restore times out"
 [[ ! -e "${WORKDIR}/apt.args" ]]; assert "repair does not run apt while UniFi application restore is running"
+first_call="$(grep -E '^(start .*tailscaled|show )' "${WORKDIR}/systemctl.args" | head -n 1)"
+assert_eq "$first_call" "start --no-block tailscaled" "on-boot starts Tailscale before waiting for UniFi application restore"
 
 
 for state in 'iHR' 'iU ' 'iF '; do
@@ -305,6 +315,33 @@ run_manage on-boot
 [[ $result -ne 0 ]]; assert "on-boot reports an unsuccessful repair and update"
 [[ "$(grep -c '^start tailscaled' "${WORKDIR}/systemctl.args" || true)" -ge 1 ]]
 assert "on-boot starts the daemon after unsuccessful repair and automatic update"
+
+# The package can end up fully installed even though a later repair step failed.
+# on-boot must still exit non-zero so the systemd unit reports it and retries.
+reset 'iHR'
+touch "${WORKDIR}/restart.fails"
+run_manage on-boot
+[[ $result -ne 0 ]]; assert "on-boot fails when tailscaled cannot be restarted after the repair"
+assert_eq "$(cat "${WORKDIR}/dpkg.status")" "ii " "package is fully installed after the failed restart"
+
+reset 'iHR'
+rm -f "${TAILSCALED_DEFAULTS_FILE}"
+run_manage on-boot
+[[ $result -ne 0 ]]; assert "on-boot fails when Tailscale cannot be configured after the repair"
+
+reset 'hHR'
+touch "${WORKDIR}/hold.fails"
+run_manage on-boot
+[[ $result -ne 0 ]]; assert "on-boot fails when the package hold cannot be restored"
+assert_contains "$output" "Failed to restore the hold" "on-boot reports that the hold was not restored"
+assert_contains "$(cat "${TAILSCALED_DEFAULTS_FILE}")" "--state /data/tailscale/tailscaled.state" "Tailscale is still configured when the hold cannot be restored"
+
+reset 'iHR'
+touch "${WORKDIR}/apt.fails-once"
+sed -i 's/^TAILSCALE_AUTOUPDATE=.*/TAILSCALE_AUTOUPDATE="true"/' "${WORKDIR}/tailscale-env" "${PACKAGE_ROOT}/tailscale-env"
+run_manage on-boot
+[[ $result -eq 0 ]]; assert "on-boot succeeds when the automatic update recovers from a failed repair"
+assert_eq "$(cat "${WORKDIR}/dpkg.status")" "ii " "automatic update leaves the package fully installed"
 
 # Missing binary: keep the existing behavior and use the latest version.
 reset 'iHR'
